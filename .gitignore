@@ -6,3 +6,9 @@
 /.idea/modules.xml
 /.idea/workspace.xml
 /app/google-services.json
+
+# Local Android signing material and service configuration
+*.jks
+*.keystore
+*.p12
+key.properties

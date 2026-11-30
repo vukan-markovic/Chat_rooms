@@ -2,7 +2,7 @@ package vukan.com.chatRooms;
 
 import android.os.Bundle;
 import android.os.PersistableBundle;
-import android.support.v7.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatActivity;
 
 /**
  * <h1>ChatRulesActivity</h1>
@@ -21,5 +21,6 @@ public class ChatRulesActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_chat_rules);
+        WindowInsets.apply(getWindow());
     }
 }

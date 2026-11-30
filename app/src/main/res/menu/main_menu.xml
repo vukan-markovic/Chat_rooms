@@ -38,4 +38,10 @@
         android:title="@string/delete_account"
         app:showAsAction="never" />
 
+    <item
+        android:id="@+id/privacy_policy_menu"
+        android:orderInCategory="8"
+        android:title="@string/privacy_policy"
+        app:showAsAction="never" />
+
 </menu>

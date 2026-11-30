@@ -3,6 +3,7 @@ package vukan.com.chatRooms;
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -11,10 +12,10 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.PersistableBundle;
-import android.support.annotation.NonNull;
-import android.support.annotation.Nullable;
-import android.support.v4.app.DialogFragment;
-import android.support.v7.app.AppCompatActivity;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.DialogFragment;
+import androidx.appcompat.app.AppCompatActivity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
@@ -24,12 +25,13 @@ import android.widget.Toast;
 
 import com.firebase.ui.auth.AuthUI;
 import com.firebase.ui.auth.IdpResponse;
-import com.google.android.gms.appinvite.AppInviteInvitation;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.AuthResult;
 import com.google.firebase.auth.FirebaseUser;
-import com.google.firebase.dynamiclinks.FirebaseDynamicLinks;
+import com.google.firebase.auth.OAuthProvider;
+import com.google.android.gms.tasks.Task;
 
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.Objects;
 
 /**
@@ -43,7 +45,7 @@ import java.util.Objects;
  */
 public class MainActivity extends AppCompatActivity {
     public static final String CATEGORY = "category", USER = "user", USERNAME = "username";
-    private static final int RC_SIGN_IN = 1, REQUEST_INVITE = 2;
+    private static final int RC_SIGN_IN = 1;
     private boolean flag;
     private FirebaseAuth mFirebaseAuth;
     private Animation mAnimation;
@@ -52,6 +54,8 @@ public class MainActivity extends AppCompatActivity {
     @Nullable
     private FirebaseUser mFirebaseUser;
     private DialogFragment mDialogFragment;
+    private AlertDialog signInDialog;
+    private boolean signInInProgress;
 
     /**
      * This method is responsible for constructing screen for MainActivity.
@@ -63,9 +67,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        WindowInsets.apply(getWindow());
         mAnimation = AnimationUtils.loadAnimation(getApplicationContext(), R.anim.fade);
         mAnimation.setDuration(100);
-        FirebaseDynamicLinks.getInstance().getDynamicLink(getIntent()).addOnFailureListener(this, e -> Toast.makeText(this, R.string.dynamic_link_fail, Toast.LENGTH_SHORT).show());
+
 
         if (!isConnected()) {
             mDialogFragment = DialogWindow.newInstance(getString(R.string.internet_connection), getString(R.string.wi_fi), flag);
@@ -75,16 +80,56 @@ public class MainActivity extends AppCompatActivity {
         mFirebaseAuth = FirebaseAuth.getInstance();
         mAuthStateListener = firebaseAuth -> {
             mFirebaseUser = firebaseAuth.getCurrentUser();
-            if (mFirebaseUser == null) {
-                startActivityForResult(AuthUI.getInstance()
-                        .createSignInIntentBuilder()
-                        .setIsSmartLockEnabled(true, true)
-                        .setAvailableProviders(Arrays.asList(new AuthUI.IdpConfig.FacebookBuilder().build(), new AuthUI.IdpConfig.TwitterBuilder().build(), new AuthUI.IdpConfig.GoogleBuilder().build()))
-                        .setTheme(R.style.AuthTheme)
-                        .setLogo(R.mipmap.ic_launcher)
-                        .build(), RC_SIGN_IN);
+            if (mFirebaseUser == null && !signInInProgress) {
+                Task<AuthResult> pending = firebaseAuth.getPendingAuthResult();
+                if (pending != null) {
+                    completeTwitterSignIn(pending);
+                } else {
+                    showSignInChoices();
+                }
             }
         };
+    }
+
+    private void showSignInChoices() {
+        if (isFinishing() || (signInDialog != null && signInDialog.isShowing())) {
+            return;
+        }
+        signInDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.select_sign_in_provider)
+                .setItems(new String[]{"Google", "Twitter"}, (dialog, choice) -> {
+                    if (choice == 1) {
+                        OAuthProvider provider = OAuthProvider.newBuilder("twitter.com").build();
+                        completeTwitterSignIn(mFirebaseAuth.startActivityForSignInWithProvider(
+                                this, provider));
+                        return;
+                    }
+                    signInInProgress = true;
+                    startActivityForResult(AuthUI.getInstance().createSignInIntentBuilder()
+                            .setAvailableProviders(Collections.singletonList(
+                                    new AuthUI.IdpConfig.GoogleBuilder().build()))
+                            .setTheme(R.style.AuthTheme)
+                            .setLogo(R.mipmap.ic_launcher)
+                            .build(), RC_SIGN_IN);
+                })
+                .setOnCancelListener(dialog -> finish())
+                .show();
+    }
+
+    private void completeTwitterSignIn(Task<AuthResult> result) {
+        signInInProgress = true;
+        result.addOnCompleteListener(task -> {
+            signInInProgress = false;
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (task.isSuccessful()) {
+                Toast.makeText(this, R.string.signed_in, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, R.string.sign_in_failed, Toast.LENGTH_SHORT).show();
+                showSignInChoices();
+            }
+        });
     }
 
     /**
@@ -100,12 +145,13 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == RC_SIGN_IN) {
-            if (resultCode == RESULT_OK)
+            signInInProgress = false;
+            if (resultCode == RESULT_OK) {
                 Toast.makeText(this, R.string.signed_in, Toast.LENGTH_SHORT).show();
-            else if (IdpResponse.fromResultIntent(data) == null) finish();
-        } else if (requestCode == REQUEST_INVITE)
-            if (resultCode == RESULT_CANCELED)
-                Toast.makeText(this, R.string.invitation, Toast.LENGTH_SHORT).show();
+            } else if (IdpResponse.fromResultIntent(data) != null) {
+                Toast.makeText(this, R.string.sign_in_failed, Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     /**
@@ -130,46 +176,41 @@ public class MainActivity extends AppCompatActivity {
      */
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-        switch (item.getItemId()) {
-            case R.id.update_profile_menu:
-                Intent intent = new Intent(this, UpdateProfileActivity.class);
-                intent.putExtra(USERNAME, Objects.requireNonNull(mFirebaseUser).getDisplayName());
-                intent.setData(mFirebaseUser.getPhotoUrl());
-                startActivity(intent);
-                break;
-            case R.id.chat_rules_menu:
-                startActivity(new Intent(this, ChatRulesActivity.class));
-                break;
-            case R.id.invite_friends_menu:
-                Intent intent1 = new AppInviteInvitation.IntentBuilder(getString(R.string.invitation_title))
-                        .setMessage(getString(R.string.invitation_message))
-                        .setDeepLink(Uri.parse(getString(R.string.invitation_deep_link)))
-                        .setCustomImage(Uri.parse(getString(R.string.invite_friends_email_photo)))
-                        .setCallToActionText(getString(R.string.invitation_cta))
-                        .build();
-                startActivityForResult(intent1, REQUEST_INVITE);
-                break;
-            case R.id.share_menu:
-                Intent intent2 = new Intent();
-                intent2.setAction(Intent.ACTION_SEND);
-                intent2.putExtra(Intent.EXTRA_TEXT, "Hey, check this out: https://vukan97.page.link/chat_rooms!");
-                intent2.setType("text/plain");
-                startActivity(intent2);
-                break;
-            case R.id.sign_out_menu:
-                AuthUI.getInstance()
-                        .signOut(this)
-                        .addOnCompleteListener(task -> Toast.makeText(this, R.string.signed_out, Toast.LENGTH_SHORT).show());
-                break;
-            case R.id.delete_account_menu:
-                flag = true;
-                mDialogFragment = DialogWindow.newInstance(getString(R.string.delete_account), getString(R.string.confirm), flag);
-                mDialogFragment.show(getSupportFragmentManager(), "tag");
-                break;
-            default:
-                return super.onOptionsItemSelected(item);
+        int itemId = item.getItemId();
+        if (itemId == R.id.update_profile_menu) {
+            FirebaseUser user = mFirebaseAuth.getCurrentUser();
+            if (user != null) {
+                Intent profile = new Intent(this, UpdateProfileActivity.class);
+                profile.putExtra(USERNAME, user.getDisplayName());
+                profile.setData(user.getPhotoUrl());
+                startActivity(profile);
+            }
+        } else if (itemId == R.id.chat_rules_menu) {
+            startActivity(new Intent(this, ChatRulesActivity.class));
+        } else if (itemId == R.id.invite_friends_menu || itemId == R.id.share_menu) {
+            Intent share = new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, getString(R.string.invitation_message) + "\n"
+                            + "https://play.google.com/store/apps/details?id=" + getPackageName());
+            startActivity(Intent.createChooser(share, getString(R.string.invitation_title)));
+        } else if (itemId == R.id.sign_out_menu) {
+            AuthUI.getInstance().signOut(this)
+                    .addOnCompleteListener(task ->
+                            Toast.makeText(this, R.string.signed_out, Toast.LENGTH_SHORT).show());
+        } else if (itemId == R.id.delete_account_menu) {
+            flag = true;
+            mDialogFragment = DialogWindow.newInstance(
+                    getString(R.string.delete_account), getString(R.string.confirm), flag);
+            mDialogFragment.show(getSupportFragmentManager(), "tag");
+        } else if (itemId == R.id.privacy_policy_menu) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://sites.google.com/view/chat-rooms-privacy-policy")));
+            } catch (ActivityNotFoundException error) {
+                Toast.makeText(this, R.string.browser_unavailable, Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            return super.onOptionsItemSelected(item);
         }
-
         return true;
     }
 
